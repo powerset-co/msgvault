@@ -331,6 +331,13 @@ func buildAPIClient(ctx context.Context, src *store.Source, getOAuthMgr func(ctx
 					logger.Debug("Gmail quota app not authorized for account", "app", app, "error", err)
 					continue
 				}
+				// A sign-in Google no longer honours (a 7-day Testing grant that lapsed)
+				// would be dropped at its first read and never asked for again. Leave it
+				// out until it works, so a fresh sign-in during the sync still joins.
+				if _, err := ts.Token(); err != nil {
+					logger.Debug("Gmail quota app sign-in does not work yet", "app", app, "error", err)
+					continue
+				}
 				joined[app] = true
 				logger.Info("Gmail quota app joined the sync", "app", app)
 				lanes = append(lanes, newClient(ts))
