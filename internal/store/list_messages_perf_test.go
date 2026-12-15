@@ -124,6 +124,37 @@ func TestListMessages_UsesLiveIndex(t *testing.T) {
 	assert.Equal(int64(1997), msgs[1].ID)
 }
 
+// TestMessages_SourceSentAtIndex verifies per-source latest-timestamp lookups
+// use the covering composite index (source_id, sent_at DESC) with no table
+// lookups and no temp sort, even on large multi-mailbox archives.
+func TestMessages_SourceSentAtIndex(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+
+	s, err := OpenForTest(filepath.Join(t.TempDir(), "source-sent-at.db"))
+	require.NoError(err)
+	defer func() { _ = s.Close() }()
+	require.NoError(s.InitSchema())
+
+	seedLiveMessages(t, s, 200)
+
+	var idxCount int
+	require.NoError(s.db.QueryRow(
+		`SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_messages_source_sent_at'`,
+	).Scan(&idxCount))
+	assert.Equal(1, idxCount, "idx_messages_source_sent_at should be created by InitSchema")
+
+	latestSQL := `SELECT sent_at FROM messages
+		WHERE source_id = 1 AND sent_at IS NOT NULL
+		ORDER BY sent_at DESC
+		LIMIT 1`
+	plan := explainPlan(t, s, latestSQL)
+	assert.Contains(plan, "COVERING INDEX idx_messages_source_sent_at",
+		"per-source latest sent_at should use covering index:\n%s", plan)
+	assert.NotContains(plan, "TEMP B-TREE",
+		"per-source latest sent_at should walk index in order, not sort:\n%s", plan)
+}
+
 // TestSearchMessages_DateBoundsUseInstantIndex verifies that timezone-correct
 // date predicates can seek into a partial expression index. Without the
 // matching index, julianday(COALESCE(...)) forces date-filtered result counts
